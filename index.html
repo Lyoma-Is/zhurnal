@@ -125,6 +125,7 @@ td.pw{min-width:110px}
 .mk h2{margin-bottom:8px}
 .mkl{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .mki{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:4px 4px 4px 8px;background:var(--bg)}
+.mki input.mv{flex:none;width:50px;min-width:50px;padding:5px 4px;text-align:center;font-weight:700;border-radius:4px}
 .swb{flex:none;width:30px;height:30px;padding:0;border:2px solid var(--line);border-radius:6px;cursor:pointer}
 .pal{position:fixed;z-index:30;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
 .pal table{border-collapse:separate;border-spacing:4px;width:auto;min-width:0}
@@ -224,11 +225,16 @@ function arr(x) {
 }
 function normalize(d) {
   d.groups = arr(d.groups).filter(Boolean);
+  d.marks = d.marks ? arr(d.marks).filter(m => m && m.v) : d.marks;
+  if (!d.marks || !d.marks.length) {   // перенос отметок из старой версии (хранились в группе)
+    const og = d.groups.find(g => arr(g.marks).filter(m => m && m.v).length);
+    if (og) d.marks = arr(og.marks).filter(m => m && m.v).map(m => ({v: m.v, c: m.c}));
+  }
+  d.groups.forEach(g => { delete g.marks; });
   d.groups.forEach(g => {
     g.students = arr(g.students).filter(Boolean);
     g.cols = Array.from(arr(g.cols), c => c || '');
     g.periods = arr(g.periods).filter(Boolean);
-    if (g.marks) g.marks = arr(g.marks).filter(m => m && m.v);
     g.students.forEach(s => { s.marks = Array.from(arr(s.marks), m => m || ''); });
     g.periods.forEach(p => {
       p.colTitles = Array.from(arr(p.colTitles), c => c || '');
@@ -318,7 +324,7 @@ async function push() {
   pend = null;
   if (!isTeacher()) return;
   try {
-    await journalRef.set({ groups: D.groups, t: Date.now() });
+    await journalRef.set({ groups: D.groups, marks: (D.marks && D.marks.length) ? D.marks : null, t: Date.now() });
     setSync('Сохранено в Firebase', 'ok');
   } catch(e) {
     console.error(e);
@@ -395,16 +401,25 @@ const cur = () => D.groups.find(g => g.id === D.cur);
 /* ===== Отметки: набор и цвета у каждой группы ===== */
 const DEF_MARKS = [{v:'5',c:'#16a34a'},{v:'4',c:'#facc15'},{v:'3',c:'#fb923c'},{v:'2',c:'#dc2626'},{v:'н',c:'#2563eb'}];
 let MG = DEF_MARKS;   // набор отметок текущей группы (выставляется в render)
-const gm = g => (g && g.marks && g.marks.length ? g.marks : DEF_MARKS).filter(m => m && m.v);
-function own(g) { if (!g.marks || !g.marks.length) g.marks = DEF_MARKS.map(m => ({...m})); }
+const gm = () => (D.marks && D.marks.length ? D.marks : DEF_MARKS).filter(m => m && m.v);
+function own() { if (!D.marks || !D.marks.length) D.marks = DEF_MARKS.map(m => ({...m})); }
+/* Переименование отметки: заменяем значение во всех группах, оценках и сохранённых периодах */
+function renameMark(old, nv) {
+  D.groups.forEach(g => {
+    g.students.forEach(s => { s.marks = s.marks.map(x => x === old ? nv : x); });
+    (g.periods || []).forEach(p => {
+      Object.keys(p.statuses || {}).forEach(k => { p.statuses[k] = p.statuses[k].map(x => x === old ? nv : x); });
+    });
+  });
+}
 const hx = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#9ca3af';
 function darkText(c) { const n = parseInt(hx(c).slice(1), 16); return (((n >> 16) & 255) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 >= 150; }
 function mfind(v) { v = String(v || ''); return MG.find(m => m.v === v) || MG.find(m => m.v.toLowerCase() === v.toLowerCase()); }
 function mkCss(v) { const m = v ? mfind(v) : null; if (!m) return ''; const c = hx(m.c); return 'background:' + c + ';color:' + (darkText(c) ? '#1f2937' : '#ffffff') + ';border-color:' + c; }
 function dxMark(v) { const m = v ? mfind(v) : null; if (!m) return null; const c = hx(m.c); return [c.slice(1).toUpperCase(), darkText(c) ? '1F2937' : 'FFFFFF']; }
 function markEditor(g) {
-  const L = gm(g);
-  return `<div class="mk"><h2>Отметки</h2><div class="mkl">${L.map((m, i) => `<div class="mki"><span class="mark" style="${mkCss(m.v)}">${esc(m.v)}</span><button type="button" class="swb" data-pal="${i}" data-c="${hx(m.c)}" style="background:${hx(m.c)}" aria-label="Цвет отметки ${esc(m.v)}" title="Выбрать цвет"></button><button class="ghost" data-md="${i}" aria-label="Удалить отметку ${esc(m.v)}" title="Удалить отметку">✕</button></div>`).join('')}</div><form id="mkf"><input type="text" id="mkv" placeholder="Новая отметка" maxlength="3" required><button type="button" class="swb" id="mkc" data-pal="new" data-c="#8b5cf6" style="background:#8b5cf6" aria-label="Цвет новой отметки" title="Цвет новой отметки"></button><button>Добавить</button></form></div>`;
+  const L = gm();
+  return `<div class="mk"><h2>Отметки</h2><div class="hint" style="padding:0 0 8px">Общие для всех групп. Нажмите на значение, чтобы изменить его, или на цвет, чтобы выбрать другой.</div><div class="mkl">${L.map((m, i) => `<div class="mki"><input type="text" class="mv" data-mv="${i}" value="${esc(m.v)}" maxlength="3" style="${mkCss(m.v)}" aria-label="Значение отметки" title="Изменить значение"><button type="button" class="swb" data-pal="${i}" data-c="${hx(m.c)}" style="background:${hx(m.c)}" aria-label="Цвет отметки ${esc(m.v)}" title="Выбрать цвет"></button><button class="ghost" data-md="${i}" aria-label="Удалить отметку ${esc(m.v)}" title="Удалить отметку">✕</button></div>`).join('')}</div><form id="mkf"><input type="text" id="mkv" placeholder="Новая отметка" maxlength="3" required><button type="button" class="swb" id="mkc" data-pal="new" data-c="#8b5cf6" style="background:#8b5cf6" aria-label="Цвет новой отметки" title="Цвет новой отметки"></button><button>Добавить</button></form></div>`;
 }
 
 function gsel(s, j) {
@@ -492,7 +507,9 @@ function dxCell(w, text, o) {
   const sh = o.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.fill}"/>` : '';
   const rpr = `<w:rPr>${o.b ? '<w:b/>' : ''}${o.color ? `<w:color w:val="${o.color}"/>` : ''}<w:sz w:val="${o.sz || 20}"/><w:szCs w:val="${o.sz || 20}"/></w:rPr>`;
   const run = text ? `<w:r>${rpr}<w:t xml:space="preserve">${xe(text)}</w:t></w:r>` : '';
-  return `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${sh}<w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="40" w:after="40" w:line="240" w:lineRule="auto"/><w:jc w:val="${o.jc || 'center'}"/></w:pPr>${run}</w:p></w:tc>`;
+  const sp = o.span ? `<w:gridSpan w:val="${o.span}"/>` : '';
+  const vm = o.vm === 'restart' ? '<w:vMerge w:val="restart"/>' : (o.vm === 'cont' ? '<w:vMerge/>' : '');
+  return `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${sp}${vm}${sh}<w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="40" w:after="40" w:line="240" w:lineRule="auto"/><w:jc w:val="${o.jc || 'center'}"/></w:pPr>${run}</w:p></w:tc>`;
 }
 
 /* Данные периода. Открытый сейчас период берём из живой таблицы, остальные — из сохранённого снимка. */
@@ -528,12 +545,50 @@ function dxTable(d) {
   return x + '</w:tbl>';
 }
 
-async function buildDocx(g, periods, selfId) {
-  MG = gm(g);
+/* Общая таблица: оценки всех выбранных периодов рядом + средний балл (1 знак после запятой). Считаются только числовые оценки. */
+function dxCombined(periods, ds) {
+  const act = ds.map((d, k) => ({p: periods[k], d})).filter(x => x.d.titles.length);
+  const n = act.reduce((a, x) => a + x.d.titles.length, 0);
+  const AV = 15398 - 560;
+  let f = 3000, av = 1200;
+  let gw = n ? Math.floor((AV - f - av) / n) : 0;
+  if (n && gw < 420) { f = 2400; av = 1100; gw = Math.max(240, Math.floor((AV - f - av) / n)); }
+  gw = Math.min(900, gw);
+  const sz = gw < 400 ? 16 : 20;
+  const total = 560 + f + n * gw + av;
+  const B = k => `<w:${k} w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>`;
+  let x = `<w:tbl><w:tblPr><w:tblW w:w="${total}" w:type="dxa"/><w:tblBorders>${B('top')}${B('left')}${B('bottom')}${B('right')}${B('insideH')}${B('insideV')}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar></w:tblPr>`;
+  x += '<w:tblGrid><w:gridCol w:w="560"/><w:gridCol w:w="' + f + '"/>' + Array(n).fill(`<w:gridCol w:w="${gw}"/>`).join('') + '<w:gridCol w:w="' + av + '"/></w:tblGrid>';
+  const H = {fill: 'F3F4F6', b: true, sz: 16};
+  x += '<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>' + dxCell(560, '№', {...H, vm: 'restart'}) + dxCell(f, 'ФИО', {...H, jc: 'left', vm: 'restart'}) +
+    act.map(a => dxCell(gw * a.d.titles.length, a.p.title, {...H, span: a.d.titles.length})).join('') + dxCell(av, 'Средний балл', {...H, vm: 'restart'}) + '</w:tr>';
+  x += '<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>' + dxCell(560, '', {...H, vm: 'cont'}) + dxCell(f, '', {...H, vm: 'cont'}) +
+    act.map(a => a.d.titles.map(t => dxCell(gw, t, H)).join('')).join('') + dxCell(av, '', {...H, vm: 'cont'}) + '</w:tr>';
+  const rows = ds.length ? ds[0].rows : [];
+  rows.forEach((r0, i) => {
+    const marks = act.reduce((a, q) => a.concat(q.d.rows[i].marks), []);
+    const nums = marks.filter(m => /^\d+([.,]\d+)?$/.test(m)).map(m => parseFloat(m.replace(',', '.')));
+    const avg = nums.length ? (nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(1).replace('.', ',') : '';
+    const hf = r0.head ? 'DCFCE7' : null;
+    x += '<w:tr><w:trPr><w:cantSplit/></w:trPr>' + dxCell(560, String(i + 1), {color: '6B7280', sz: 18, fill: hf}) +
+      dxCell(f, r0.fio + (r0.left ? ' (выбыл)' : '') + (r0.head ? ' (староста)' : ''), {jc: 'left', b: true, color: r0.left ? '6B7280' : null, fill: hf}) +
+      marks.map(m => { const c = dxMark(m); return dxCell(gw, m, c ? {fill: c[0], color: c[1], b: true, sz} : {sz}); }).join('') +
+      dxCell(av, avg, {b: true}) + '</w:tr>';
+  });
+  return x + '</w:tbl>';
+}
+
+async function buildDocx(g, periods, selfId, mode) {
+  MG = gm();
   const P = (style, text, extra) => `<w:p><w:pPr><w:pStyle w:val="${style}"/>${extra || ''}</w:pPr><w:r><w:t xml:space="preserve">${xe(text)}</w:t></w:r></w:p>`;
   let body = P('Heading1', g.name || 'Журнал') +
     `<w:p><w:pPr><w:spacing w:after="200"/></w:pPr><w:r><w:rPr><w:color w:val="6B7280"/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">Выгружено: ${xe(new Date().toLocaleDateString('ru-RU'))}</w:t></w:r></w:p>`;
-  periods.forEach(p => {
+  if (mode === 'all') {
+    const ds = periods.map(p => periodData(g, p, selfId));
+    body += P('Heading2', 'Все периоды: ' + periods.map(p => p.title).join(', '));
+    body += ds.length && ds[0].rows.length ? dxCombined(periods, ds) : '<w:p><w:r><w:t>В группе нет учеников.</w:t></w:r></w:p>';
+    body += '<w:p><w:pPr><w:spacing w:before="0" w:after="200"/></w:pPr></w:p>';
+  } else periods.forEach(p => {
     const d = periodData(g, p, selfId);
     body += P('Heading2', 'Период: ' + p.title);
     body += d.rows.length ? dxTable(d) : '<w:p><w:r><w:t>В группе нет учеников.</w:t></w:r></w:p>';
@@ -568,7 +623,7 @@ function openExport() {
   if (typeof JSZip === 'undefined') { toast('Не загрузилась библиотека для .docx — проверьте интернет', 'warn'); return; }
   const d = document.createElement('div');
   d.className = 'ov';
-  d.innerHTML = `<div class="dl" role="dialog" aria-modal="true" aria-labelledby="exT" style="max-width:420px"><h3 id="exT">Выгрузка в Word (.docx)</h3><label class="ck"><input type="checkbox" id="exAll" checked><b>Все периоды</b></label><div class="exl">${ps.map(p => `<label class="ck"><input type="checkbox" data-xp="${p.id}" checked><span>${esc(p.title)}</span></label>`).join('')}</div><div class="bt"><button class="no">Отмена</button><button class="yes">Скачать</button></div></div>`;
+  d.innerHTML = `<div class="dl" role="dialog" aria-modal="true" aria-labelledby="exT" style="max-width:420px"><h3 id="exT">Выгрузка в Word (.docx)</h3><label class="ck"><input type="radio" name="exm" value="sep" checked><span>Отдельная таблица на каждый период</span></label><label class="ck"><input type="radio" name="exm" value="all"><span>Общая таблица: все периоды рядом + средний балл</span></label><hr style="border:0;border-top:1px solid var(--line);margin:8px 0"><label class="ck"><input type="checkbox" id="exAll" checked><b>Все периоды</b></label><div class="exl">${ps.map(p => `<label class="ck"><input type="checkbox" data-xp="${p.id}" checked><span>${esc(p.title)}</span></label>`).join('')}</div><div class="bt"><button class="no">Отмена</button><button class="yes">Скачать</button></div></div>`;
   const kd = e => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
   const close = () => { document.removeEventListener('keydown', kd, true); d.remove(); };
   document.addEventListener('keydown', kd, true);
@@ -591,9 +646,10 @@ function openExport() {
     if (!sel.length) { toast('Выбранные периоды больше недоступны', 'warn'); close(); return; }
     yes.disabled = true;
     try {
-      const blob = await buildDocx(g, sel, null);
+      const mode = d.querySelector('[name=exm]:checked').value;
+      const blob = await buildDocx(g, sel, null, mode);
       const day = new Date().toISOString().slice(0, 10);
-      saveBlob(blob, ('Журнал_' + (g.name || 'группа') + '_' + day + '.docx').replace(/[\\/:*?"<>|\s]+/g, '_'));
+      saveBlob(blob, ('Журнал_' + (g.name || 'группа') + (mode === 'all' ? '_общая' : '') + '_' + day + '.docx').replace(/[\\/:*?"<>|\s]+/g, '_'));
       close();
       toast('Файл .docx сформирован', 'success');
     } catch (e) {
@@ -647,7 +703,7 @@ function render() {
     return;
   }
 
-  MG = gm(g);
+  MG = gm();
   const meSt = isStudent() && studentSelfId ? g.students.find(x => x.id === studentSelfId) : null;
   const st = (isStudent() && studentSelfId ? g.students.filter(x => x.id === studentSelfId) : [...g.students]).sort(cmpS);
   const readonly = isStudent();
@@ -787,6 +843,7 @@ document.getElementById('btnLogin').onclick = async () => {
     }
     // Load data into D
     D.groups = groups;
+    D.marks = raw.marks;
     normalize(D);
     migrate();
     showStudent(g.id, selfId);
@@ -831,6 +888,7 @@ auth.onAuthStateChanged(async user => {
         const gg = groups.find(g => g.id === sid);
         if (gg && (!selfId || arr(gg.students).filter(Boolean).some(st => st.id === selfId))) {
           D.groups = groups;
+          D.marks = raw.marks;
           normalize(D);
           migrate();
           showStudent(sid, selfId);
@@ -969,12 +1027,12 @@ document.addEventListener('click', async e => {
     return;
   }
   if (t.dataset.md !== undefined) {
-    own(g);
-    const k = +t.dataset.md, m = g.marks[k];
+    own();
+    const k = +t.dataset.md, m = D.marks[k];
     if (!m) return;
-    if (g.marks.length <= 1) { toast('Нужна хотя бы одна отметка', 'warn'); return; }
+    if (D.marks.length <= 1) { toast('Нужна хотя бы одна отметка', 'warn'); return; }
     if (!await ask('Удалить отметку «' + m.v + '»? Уже выставленные такие оценки останутся, но без цвета.')) return;
-    g.marks.splice(k, 1);
+    D.marks.splice(k, 1);
     save();
     render();
     return;
@@ -1102,9 +1160,9 @@ document.addEventListener('submit', e => {
   if (!g) return;
   const v = document.getElementById('mkv').value.trim().slice(0, 3);
   if (!v) return;
-  own(g);
-  if (g.marks.some(m => m.v.toLowerCase() === v.toLowerCase())) { toast('Такая отметка уже есть', 'warn'); return; }
-  g.marks.push({v, c: document.getElementById('mkc').dataset.c});
+  own();
+  if (D.marks.some(m => m.v.toLowerCase() === v.toLowerCase())) { toast('Такая отметка уже есть', 'warn'); return; }
+  D.marks.push({v, c: document.getElementById('mkc').dataset.c});
   save();
   render();
 });
@@ -1143,8 +1201,8 @@ function pickColor(btn, c) {
   }
   const g = cur();
   if (!g || !isTeacher()) return;
-  own(g);
-  const m = g.marks[+btn.dataset.pal];
+  own();
+  const m = D.marks[+btn.dataset.pal];
   if (!m) return;
   m.c = c;
   save();
@@ -1167,6 +1225,22 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closePal(); });
 document.addEventListener('scroll', closePal, true);
 window.addEventListener('resize', closePal);
+
+document.addEventListener('change', async e => {
+  const t = e.target;
+  if (!isTeacher() || !t.dataset || t.dataset.mv === undefined) return;
+  own();
+  const m = D.marks[+t.dataset.mv];
+  if (!m) return;
+  const old = m.v, nv = t.value.trim().slice(0, 3);
+  if (!nv || nv === old) { t.value = old; return; }
+  if (D.marks.some(x => x !== m && x.v.toLowerCase() === nv.toLowerCase())) { toast('Такая отметка уже есть', 'warn'); t.value = old; return; }
+  if (!await ask('Изменить отметку «' + old + '» на «' + nv + '»? Во всех группах и периодах оценки «' + old + '» заменятся на «' + nv + '».')) { t.value = old; return; }
+  m.v = nv;
+  renameMark(old, nv);
+  save();
+  render();
+});
 
 document.addEventListener('scroll', e => {
   if (e.target.classList && e.target.classList.contains('ptr')) updArrows();
@@ -1198,10 +1272,11 @@ async function pull(first) {
       else setSync('Подключено к Firebase', 'ok');
       return;
     }
-    const nd = normalize(JSON.parse(JSON.stringify({groups: raw.groups})));
-    const lc = normalize(JSON.parse(JSON.stringify({groups: D.groups})));
-    if (ss(nd.groups) !== ss(lc.groups)) {
+    const nd = normalize(JSON.parse(JSON.stringify({groups: raw.groups, marks: raw.marks})));
+    const lc = normalize(JSON.parse(JSON.stringify({groups: D.groups, marks: D.marks})));
+    if (ss(nd.groups) !== ss(lc.groups) || ss(nd.marks || []) !== ss(lc.marks || [])) {
       D.groups = nd.groups;
+      D.marks = nd.marks;
       const ch = migrate();
       if (ch && isTeacher()) save();
       if (isTeacher() && !D.groups.some(g => g.id === D.cur)) {
