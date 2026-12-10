@@ -93,6 +93,11 @@ td.pw{min-width:110px}
 .lt{font-size:11px;font-weight:400;color:#fff;background:var(--mute);border-radius:4px;padding:1px 6px;margin-left:4px;white-space:nowrap}
 .lf td,.lf td.fio,.lf td.n{background:#e5e7eb}
 .lf .fe{color:var(--mute)}
+.hd td,.hd td.fio,.hd td.n{background:#dcfce7}
+.hd select.c{background:#dcfce7;border-color:#bbf7d0}
+.dbt{display:flex;flex-direction:column;gap:8px}
+.dbt button{width:100%;text-align:left}
+.dl .del{background:var(--bad);color:#fff}
 .lf select.c{background:#d9dde3;color:var(--mute);border-color:#cbd1d9;cursor:not-allowed;opacity:1}
 .dl .bt{flex-wrap:wrap;display:flex;gap:8px;justify-content:flex-end}
 .dl .no{background:none;color:var(--ink);border:1px solid var(--line)}
@@ -116,6 +121,19 @@ td.pw{min-width:110px}
 .tt.success{background:var(--acc);color:var(--accink)}
 .hc::placeholder{color:var(--mute);opacity:.8}
 .avg{font:700 17px Georgia,serif;min-width:44px}
+.mk{margin:0 0 16px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.mk h2{margin-bottom:8px}
+.mkl{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.mki{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:4px 4px 4px 8px;background:var(--bg)}
+.swb{flex:none;width:30px;height:30px;padding:0;border:2px solid var(--line);border-radius:6px;cursor:pointer}
+.pal{position:fixed;z-index:30;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.pal table{border-collapse:separate;border-spacing:4px;width:auto;min-width:0}
+.pal td{padding:0;border:0;background:none}
+.pc{width:28px;height:28px;padding:0;border:2px solid transparent;border-radius:6px;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.15)}
+.pc:hover{transform:scale(1.12)}
+.pc.on{border-color:var(--ink)}
+#mkf{margin:0;align-items:center}
+#mkf input[type=text]{flex:none;width:130px}
 .bar{display:flex;gap:6px;margin:0 0 10px;flex-wrap:wrap}
 .bar button{background:none;color:var(--acc);border:1px solid var(--acc)}
 .empty{color:var(--mute);padding:14px 0}
@@ -210,6 +228,7 @@ function normalize(d) {
     g.students = arr(g.students).filter(Boolean);
     g.cols = Array.from(arr(g.cols), c => c || '');
     g.periods = arr(g.periods).filter(Boolean);
+    if (g.marks) g.marks = arr(g.marks).filter(m => m && m.v);
     g.students.forEach(s => { s.marks = Array.from(arr(s.marks), m => m || ''); });
     g.periods.forEach(p => {
       p.colTitles = Array.from(arr(p.colTitles), c => c || '');
@@ -260,9 +279,27 @@ let role = null;          // 'teacher' | 'student' | null
 let currentUser = null;   // Firebase user (teacher)
 let studentGroupId = null;
 let studentSelfId = null;   // id ученика при входе по личному паролю
+let initView = false;      // при входе преподавателя открыть последний период
+let studentPid = null;      // период, выбранный учеником (только просмотр, данные группы не меняются)
 
 function isTeacher() { return role === 'teacher'; }
 function isStudent() { return role === 'student'; }
+
+function autoOpenLast() {
+  let ch = false;
+  D.groups.forEach(g => {
+    const ps = g.periods || [];
+    if (!ps.length || g.active || (g.period || '').trim()) return;
+    if (g.students.some(x => x.marks.some(Boolean))) return;   // в таблице есть несохранённые оценки — не трогаем
+    const p = ps[ps.length - 1];
+    g.period = p.title;
+    g.cols = [...(p.colTitles || [])];
+    g.students.forEach(x => { const m = (p.statuses && p.statuses[x.id]) || []; x.marks = g.cols.map((c, j) => m[j] || ''); });
+    g.active = p.id;
+    ch = true;
+  });
+  return ch;
+}
 
 function setSync(t, c) {
   const e = document.getElementById('sync');
@@ -327,21 +364,58 @@ function ask(msg, o) {
   });
 }
 
-function cmpS(a, b) { return (!!a.left - !!b.left) || a.fio.localeCompare(b.fio, 'ru'); }
+function askStu(st) {
+  return new Promise(res => {
+    const d = document.createElement('div');
+    d.className = 'ov';
+    const B = (k, t, c) => `<button type="button" class="${c || 'ex'}" data-a="${k}">${t}</button>`;
+    d.innerHTML = `<div class="dl" role="dialog" aria-modal="true" aria-labelledby="stT"><h3 id="stT">${esc(st.fio)}</h3><p>Выберите действие для ученика.</p><div class="dbt">` +
+      (st.left ? '' : B('head', st.head ? 'Снять старосту' : 'Назначить старостой')) +
+      B('hide', st.hide ? 'Показать оценки другим ученикам' : 'Скрыть оценки от других учеников') +
+      B('left', st.left ? 'Вернуть в список' : 'Выбыл') +
+      B('del', 'Удалить совсем', 'del') +
+      B('', 'Отмена', 'no') + '</div></div>';
+    const kd = e => { if (e.key === 'Escape') { e.preventDefault(); done(''); } };
+    const done = v => { document.removeEventListener('keydown', kd, true); d.remove(); res(v); };
+    document.addEventListener('keydown', kd, true);
+    d.addEventListener('click', e => {
+      if (e.target === d) { done(''); return; }
+      const b = e.target.closest && e.target.closest('[data-a]');
+      if (b) done(b.dataset.a);
+    });
+    document.body.appendChild(d);
+    (d.querySelector('[data-a]') || d).focus();
+  });
+}
+function cmpS(a, b) { return (!!a.left - !!b.left) || (!!b.head - !!a.head) || a.fio.localeCompare(b.fio, 'ru'); }
 const uid = () => Math.random().toString(36).slice(2, 9);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const cur = () => D.groups.find(g => g.id === D.cur);
 
-function vc(v) { return {'5':'v5','4':'v4','3':'v3','2':'v2','н':'vn','Н':'vn'}[v] || ''; }
-
-function gsel(s, j) {
-  const v = s.marks[j] || '', L = ['5','4','3','2','н'], o = (!v || L.includes(v)) ? L : [...L, v];
-  return `<select class="c ${vc(v)}" data-s="${s.id}" data-j="${j}" aria-label="Оценка"${s.left ? ' disabled' : ''}><option value=""></option>${o.map(x => `<option value="${esc(x)}"${x === v ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+/* ===== Отметки: набор и цвета у каждой группы ===== */
+const DEF_MARKS = [{v:'5',c:'#16a34a'},{v:'4',c:'#facc15'},{v:'3',c:'#fb923c'},{v:'2',c:'#dc2626'},{v:'н',c:'#2563eb'}];
+let MG = DEF_MARKS;   // набор отметок текущей группы (выставляется в render)
+const gm = g => (g && g.marks && g.marks.length ? g.marks : DEF_MARKS).filter(m => m && m.v);
+function own(g) { if (!g.marks || !g.marks.length) g.marks = DEF_MARKS.map(m => ({...m})); }
+const hx = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#9ca3af';
+function darkText(c) { const n = parseInt(hx(c).slice(1), 16); return (((n >> 16) & 255) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 >= 150; }
+function mfind(v) { v = String(v || ''); return MG.find(m => m.v === v) || MG.find(m => m.v.toLowerCase() === v.toLowerCase()); }
+function mkCss(v) { const m = v ? mfind(v) : null; if (!m) return ''; const c = hx(m.c); return 'background:' + c + ';color:' + (darkText(c) ? '#1f2937' : '#ffffff') + ';border-color:' + c; }
+function dxMark(v) { const m = v ? mfind(v) : null; if (!m) return null; const c = hx(m.c); return [c.slice(1).toUpperCase(), darkText(c) ? '1F2937' : 'FFFFFF']; }
+function markEditor(g) {
+  const L = gm(g);
+  return `<div class="mk"><h2>Отметки</h2><div class="mkl">${L.map((m, i) => `<div class="mki"><span class="mark" style="${mkCss(m.v)}">${esc(m.v)}</span><button type="button" class="swb" data-pal="${i}" data-c="${hx(m.c)}" style="background:${hx(m.c)}" aria-label="Цвет отметки ${esc(m.v)}" title="Выбрать цвет"></button><button class="ghost" data-md="${i}" aria-label="Удалить отметку ${esc(m.v)}" title="Удалить отметку">✕</button></div>`).join('')}</div><form id="mkf"><input type="text" id="mkv" placeholder="Новая отметка" maxlength="3" required><button type="button" class="swb" id="mkc" data-pal="new" data-c="#8b5cf6" style="background:#8b5cf6" aria-label="Цвет новой отметки" title="Цвет новой отметки"></button><button>Добавить</button></form></div>`;
 }
 
+function gsel(s, j) {
+  const v = s.marks[j] || '', L = MG.map(m => m.v), o = (!v || L.includes(v)) ? L : [...L, v];
+  return `<select class="c" style="${s.left ? '' : mkCss(v)}" data-s="${s.id}" data-j="${j}" aria-label="Оценка"${s.left ? ' disabled' : ''}><option value=""></option>${o.map(x => `<option value="${esc(x)}" style="${mkCss(x)}"${x === v ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+}
+
+const stTags = s => (s.head ? '<span class="lt" style="background:#16a34a">староста</span>' : '') + (s.left ? '<span class="lt">выбыл</span>' : '');
 function markCell(v) {
   if (!v) return '';
-  return `<span class="mark ${vc(v)}">${esc(v)}</span>`;
+  return `<span class="mark" style="${mkCss(v)}">${esc(v)}</span>`;
 }
 
 function toast(m, type) {
@@ -386,9 +460,19 @@ function autoSnap() {
   p.colTitles = [...g.cols];
 }
 
+/* Какой период показывать ученику: выбранный им; иначе, если у преподавателя таблица пуста (после сохранения), — последний сохранённый; иначе живая таблица (null). */
+function stuView(g) {
+  const ps = g.periods || [];
+  if (studentPid) { const p = ps.find(x => x.id === studentPid); if (p) return p; studentPid = null; }
+  if (!g.active && !(g.period || '').trim() && ps.length) return ps[ps.length - 1];
+  return null;
+}
+
 function slider(g, readonly) {
   const a = g.periods || [];
-  return `<div class="sw"><h2>Сохранённые периоды</h2><div class="sr"><button class="ar" id="aL" data-sa="p" aria-label="Назад">◀</button><div class="ptr">${a.length ? a.map(p => `<button class="chip${p.id === g.active ? ' on' : ''}" data-pl="${p.id}"><span data-pl="${p.id}">${esc(p.title)}</span>${readonly ? '' : `<span class="x" data-pd="${p.id}" title="Удалить период">✕</span>`}</button>`).join('') : '<span class="hint">Сохранённые периоды появятся здесь</span>'}</div><button class="ar" id="aR" data-sa="n" aria-label="Вперёд">▶</button></div>${readonly ? '' : `<div class="bar" style="margin:12px 0 0"><button data-ex="1"${a.length ? '' : ' disabled'}>Выгрузить в Word (.docx)</button></div>`}</div>`;
+  const sv = readonly ? stuView(g) : null;
+  const act = sv ? sv.id : g.active;
+  return `<div class="sw"><h2>Сохранённые периоды</h2><div class="sr"><button class="ar" id="aL" data-sa="p" aria-label="Назад">◀</button><div class="ptr">${a.length ? a.map(p => `<button class="chip${p.id === act ? ' on' : ''}" data-pl="${p.id}"><span data-pl="${p.id}">${esc(p.title)}</span>${readonly ? '' : `<span class="x" data-pd="${p.id}" title="Удалить период">✕</span>`}</button>`).join('') : '<span class="hint">Сохранённые периоды появятся здесь</span>'}</div><button class="ar" id="aR" data-sa="n" aria-label="Вперёд">▶</button></div>${readonly ? '' : `<div class="bar" style="margin:12px 0 0"><button data-np="1">Новый период</button><button data-ex="1"${a.length ? '' : ' disabled'}>Выгрузить в Word (.docx)</button></div>`}</div>`;
 }
 
 function updArrows() {
@@ -401,7 +485,6 @@ function updArrows() {
 
 /* ===== DOCX ===== */
 const xe = s => String(s).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const DX_MARK = {'5':['16A34A','FFFFFF'],'4':['FACC15','1F2937'],'3':['FB923C','1F2937'],'2':['DC2626','FFFFFF'],'н':['2563EB','FFFFFF'],'Н':['2563EB','FFFFFF']};
 const DX_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 
 function dxCell(w, text, o) {
@@ -423,7 +506,7 @@ function periodData(g, p, selfId) {
   titles.forEach((t, j) => { if ((t || '').trim() || studs.some(s => get(s, j))) idx.push(j); });
   return {
     titles: idx.map(j => (titles[j] || '').trim()),
-    rows: studs.map(s => ({fio: s.fio, left: !!s.left, marks: idx.map(j => get(s, j))}))
+    rows: studs.map(s => ({fio: s.fio, left: !!s.left, head: !!s.head, marks: idx.map(j => get(s, j))}))
   };
 }
 
@@ -438,14 +521,15 @@ function dxTable(d) {
   const H = {fill: 'F3F4F6', b: true, sz: 16};
   x += '<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>' + dxCell(560, '№', H) + dxCell(f, 'ФИО', {...H, jc: 'left'}) + d.titles.map(t => dxCell(gw, t, H)).join('') + '</w:tr>';
   d.rows.forEach((r, i) => {
-    x += '<w:tr><w:trPr><w:cantSplit/></w:trPr>' + dxCell(560, String(i + 1), {color: '6B7280', sz: 18}) +
-      dxCell(f, r.fio + (r.left ? ' (выбыл)' : ''), {jc: 'left', b: true, color: r.left ? '6B7280' : null}) +
-      r.marks.map(m => { const c = DX_MARK[m]; return dxCell(gw, m, c ? {fill: c[0], color: c[1], b: true} : {}); }).join('') + '</w:tr>';
+    x += '<w:tr><w:trPr><w:cantSplit/></w:trPr>' + dxCell(560, String(i + 1), {color: '6B7280', sz: 18, fill: r.head ? 'DCFCE7' : null}) +
+      dxCell(f, r.fio + (r.left ? ' (выбыл)' : '') + (r.head ? ' (староста)' : ''), {jc: 'left', b: true, color: r.left ? '6B7280' : null, fill: r.head ? 'DCFCE7' : null}) +
+      r.marks.map(m => { const c = dxMark(m); return dxCell(gw, m, c ? {fill: c[0], color: c[1], b: true} : {}); }).join('') + '</w:tr>';
   });
   return x + '</w:tbl>';
 }
 
 async function buildDocx(g, periods, selfId) {
+  MG = gm(g);
   const P = (style, text, extra) => `<w:p><w:pPr><w:pStyle w:val="${style}"/>${extra || ''}</w:pPr><w:r><w:t xml:space="preserve">${xe(text)}</w:t></w:r></w:p>`;
   let body = P('Heading1', g.name || 'Журнал') +
     `<w:p><w:pPr><w:spacing w:after="200"/></w:pPr><w:r><w:rPr><w:color w:val="6B7280"/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">Выгружено: ${xe(new Date().toLocaleDateString('ru-RU'))}</w:t></w:r></w:p>`;
@@ -526,6 +610,7 @@ function openExport() {
 /* ========== Render ========== */
 function render() {
   if (!role) return;
+  closePal();
 
   const teacherTop = document.getElementById('teacherTop');
   const userLabel = document.getElementById('userLabel');
@@ -562,24 +647,29 @@ function render() {
     return;
   }
 
+  MG = gm(g);
   const meSt = isStudent() && studentSelfId ? g.students.find(x => x.id === studentSelfId) : null;
   const st = (isStudent() && studentSelfId ? g.students.filter(x => x.id === studentSelfId) : [...g.students]).sort(cmpS);
   const readonly = isStudent();
 
   if (readonly) {
     // Student: read-only view
+    const vp = stuView(g);
+    const vCols = vp ? (vp.colTitles || []) : g.cols;
+    const vMarks = s => vp ? ((vp.statuses && vp.statuses[s.id]) || []) : s.marks;
+    const vTitle = vp ? vp.title : g.period;
     sp.innerHTML = `<h2>${meSt ? esc(meSt.fio) + '<span class="badge">' + esc(g.name) + '</span>' : esc(g.name)}</h2>` +
       (st.length
         ? `<div class="tw"><table><thead>
-            <tr><th class="percell" colspan="2"><div class="pr"><span class="per">${esc(g.period || 'Текущий период') || '—'}</span></div></th>
-              <th colspan="${g.cols.length}"></th></tr>
+            <tr><th class="percell" colspan="2"><div class="pr"><span class="per">${esc(vTitle || 'Текущий период') || '—'}</span></div></th>
+              <th colspan="${vCols.length}"></th></tr>
             <tr><th class="n">№</th><th class="fio">ФИО</th>
-              ${g.cols.map(c => `<th style="font-size:12px;min-width:46px">${esc(c) || '—'}</th>`).join('')}
+              ${vCols.map(c => `<th style="font-size:12px;min-width:46px">${esc(c) || '—'}</th>`).join('')}
             </tr></thead><tbody>` +
-          st.map((s,i) => `<tr class="${s.left ? 'lf' : ''}"><td class="n">${i+1}</td>
-            <td class="fio">${esc(s.fio)}${s.left ? '<span class="lt">выбыл</span>' : ''}</td>
-            ${g.cols.map((c,j) => `<td>${markCell(s.marks[j])}</td>`).join('')}
-          </tr>`).join('') +
+          st.map((s,i) => { const hid = !!s.hide && s.id !== studentSelfId; return `<tr class="${s.left ? 'lf' : ''}${s.head ? ' hd' : ''}"><td class="n">${i+1}</td>
+            <td class="fio">${esc(s.fio)}${stTags(s)}${hid ? '<span class="lt">оценки скрыты</span>' : ''}</td>
+            ${vCols.map((c,j) => `<td>${hid ? '' : markCell(vMarks(s)[j])}</td>`).join('')}
+          </tr>`; }).join('') +
           '</tbody></table></div>'
         : '<div class="empty">В группе пока нет учеников.</div>');
     pb.innerHTML = slider(g, true);
@@ -589,9 +679,9 @@ function render() {
     <form id="sf"><input id="sl" placeholder="Фамилия Имя Отчество" required maxlength="100"><button>Добавить</button></form>` +
     (st.length
       ? `<div class="tw"><table><thead><tr><th class="percell" colspan="2"><div class="pr"><input class="per" data-per="1" value="${esc(g.period || '')}" placeholder="Период" aria-label="Период"><button data-sv="1">Сохранить</button></div></th><th colspan="${g.cols.length}"></th><th colspan="3"></th></tr><tr><th class="n">№</th><th class="fio">ФИО</th>${g.cols.map((c,i) => `<th><input class="hc" data-hc="${i}" value="${esc(c)}" placeholder="Дата" aria-label="Название столбца"><br><button class="ghost" data-dc="${i}" aria-label="Удалить столбец">✕</button></th>`).join('')}<th><button data-ac="1" aria-label="Добавить столбец" title="Добавить столбец">+</button></th><th class="pwh">Пароль</th><th></th></tr></thead><tbody>` +
-        st.map((s,i) => `<tr class="${s.left ? 'lf' : ''}"><td class="n">${i+1}</td><td class="fio"><span class="fe" contenteditable="plaintext-only" spellcheck="false" data-fe="${s.id}">${esc(s.fio)}</span>${s.left ? '<span class="lt">выбыл</span>' : ''}</td>${g.cols.map((c,j) => `<td>${gsel(s,j)}</td>`).join('')}<td></td><td class="pw"><span class="sp" contenteditable="plaintext-only" spellcheck="false" data-sp="${s.id}">${esc(s.pass || '')}</span></td><td><button class="ghost" data-ds="${s.id}" aria-label="Удалить ученика">✕</button></td></tr>`).join('') + '</tbody></table></div>'
+        st.map((s,i) => `<tr class="${s.left ? 'lf' : ''}${s.head ? ' hd' : ''}"><td class="n">${i+1}</td><td class="fio"><span class="fe" contenteditable="plaintext-only" spellcheck="false" data-fe="${s.id}">${esc(s.fio)}</span>${stTags(s)}${s.hide ? '<span class="lt">оценки скрыты</span>' : ''}</td>${g.cols.map((c,j) => `<td>${gsel(s,j)}</td>`).join('')}<td></td><td class="pw"><span class="sp" contenteditable="plaintext-only" spellcheck="false" data-sp="${s.id}">${esc(s.pass || '')}</span></td><td><button class="ghost" data-ds="${s.id}" aria-label="Действия с учеником" title="Староста, скрыть оценки, выбыл, удалить">🔑</button></td></tr>`).join('') + '</tbody></table></div>'
       : '<div class="empty">В группе пока нет учеников.</div>');
-    pb.innerHTML = slider(g, false);
+    pb.innerHTML = markEditor(g) + slider(g, false);
   }
   updArrows();
 }
@@ -611,12 +701,14 @@ function showAuth() {
   currentUser = null;
   studentGroupId = null;
   studentSelfId = null;
+  studentPid = null;
   sessionStorage.removeItem('zhurnal_student');
   sessionStorage.removeItem('zhurnal_student_id');
   setTimeout(() => loginInp.focus(), 50);
 }
 
 function showTeacher(user) {
+  initView = true;
   role = 'teacher';
   currentUser = user;
   studentGroupId = null;
@@ -824,6 +916,13 @@ document.addEventListener('click', async e => {
   const chip = t.closest('[data-pl]');
   if (chip) {
     const p = (g.periods || []).find(x => x.id === chip.dataset.pl);
+    if (isStudent()) {
+      if (!p || studentPid === p.id) return;
+      studentPid = p.id;
+      render();
+      toast('Открыт период «' + p.title + '»', 'info');
+      return;
+    }
     if (!p || g.active === p.id) return;
     if (isTeacher()) {
       const curPer = (g.period || '').trim();
@@ -869,6 +968,30 @@ document.addEventListener('click', async e => {
     toast('Период «' + per + '» сохранён', 'success');
     return;
   }
+  if (t.dataset.md !== undefined) {
+    own(g);
+    const k = +t.dataset.md, m = g.marks[k];
+    if (!m) return;
+    if (g.marks.length <= 1) { toast('Нужна хотя бы одна отметка', 'warn'); return; }
+    if (!await ask('Удалить отметку «' + m.v + '»? Уже выставленные такие оценки останутся, но без цвета.')) return;
+    g.marks.splice(k, 1);
+    save();
+    render();
+    return;
+  }
+  if (t.dataset.np) {
+    const hasMarks = g.students.some(x => x.marks.some(Boolean));
+    if (!(g.period || '').trim() && hasMarks && !await ask('В таблице есть оценки без названия периода — они будут потеряны. Начать новый период?')) return;
+    if ((g.period || '').trim()) snap(g);
+    g.period = '';
+    g.cols = g.cols.map(() => '');
+    g.students.forEach(x => x.marks = []);
+    g.active = null;
+    save();
+    render();
+    toast('Таблица очищена для нового периода', 'info');
+    return;
+  }
   if (t.dataset.ac) { g.cols.push(''); save(); render(); return; }
   if (t.dataset.dc !== undefined) {
     const k = +t.dataset.dc;
@@ -883,15 +1006,16 @@ document.addEventListener('click', async e => {
   if (t.dataset.ds) {
     const st = g.students.find(x => x.id === t.dataset.ds);
     if (!st) return;
-    const r = await ask(
-      st.left
-        ? 'Ученик «' + st.fio + '» отмечен как выбывший. Удалить его совсем или вернуть в список?'
-        : 'Ученик «' + st.fio + '»: удалить совсем или отметить как выбывшего? Выбывший переместится в конец списка.',
-      {yes: 'Удалить', extra: st.left ? 'Вернуть' : 'Выбыл'}
-    );
-    if (r === true) g.students = g.students.filter(x => x.id !== st.id);
-    else if (r === 'x') st.left = !st.left;
-    else return;
+    const r = await askStu(st);
+    if (!r) return;
+    if (r === 'del') g.students = g.students.filter(x => x.id !== st.id);
+    else if (r === 'left') { st.left = !st.left; if (st.left) delete st.head; }
+    else if (r === 'hide') { if (st.hide) delete st.hide; else st.hide = true; }
+    else if (r === 'head') {
+      const on = !st.head;
+      g.students.forEach(x => { delete x.head; });
+      if (on) st.head = true;
+    }
     save();
     render();
     return;
@@ -907,7 +1031,8 @@ document.addEventListener('input', e => {
   if (t.dataset.j !== undefined) {
     const s = g.students.find(x => x.id === t.dataset.s);
     s.marks[+t.dataset.j] = t.value.trim();
-    t.className = 'c ' + vc(t.value);
+    t.className = 'c';
+    t.style.cssText = mkCss(t.value.trim());
     save();
   }
 });
@@ -970,6 +1095,79 @@ document.addEventListener('change', async e => {
   } else t.value = old;
 });
 
+document.addEventListener('submit', e => {
+  if (e.target.id !== 'mkf' || !isTeacher()) return;
+  e.preventDefault();
+  const g = cur();
+  if (!g) return;
+  const v = document.getElementById('mkv').value.trim().slice(0, 3);
+  if (!v) return;
+  own(g);
+  if (g.marks.some(m => m.v.toLowerCase() === v.toLowerCase())) { toast('Такая отметка уже есть', 'warn'); return; }
+  g.marks.push({v, c: document.getElementById('mkc').dataset.c});
+  save();
+  render();
+});
+
+/* ===== Палитра-таблица для выбора цвета отметки ===== */
+const PAL = [
+  ['#dc2626','#ef4444','#f97316','#fb923c','#facc15','#eab308','#84cc16','#16a34a'],
+  ['#22c55e','#14b8a6','#06b6d4','#38bdf8','#2563eb','#3b82f6','#6366f1','#8b5cf6'],
+  ['#a855f7','#d946ef','#ec4899','#f43f5e','#92400e','#78716c','#6b7280','#374151'],
+  ['#fecaca','#fed7aa','#fef08a','#bbf7d0','#a7f3d0','#bae6fd','#c7d2fe','#e9d5ff']
+];
+let palEl = null;
+function closePal() { if (palEl) { palEl.remove(); palEl = null; } }
+function openPal(btn) {
+  closePal();
+  const cc = (btn.dataset.c || '').toLowerCase();
+  const d = document.createElement('div');
+  d.className = 'pal';
+  d.setAttribute('role', 'dialog');
+  d.setAttribute('aria-label', 'Выбор цвета');
+  d.innerHTML = '<table><tbody>' + PAL.map(r => '<tr>' + r.map(c => `<td><button type="button" class="pc${c === cc ? ' on' : ''}" data-pc="${c}" style="background:${c}" aria-label="${c}" title="${c}"></button></td>`).join('') + '</tr>').join('') + '</tbody></table>';
+  document.body.appendChild(d);
+  const r = btn.getBoundingClientRect();
+  let top = r.bottom + 6;
+  if (top + d.offsetHeight > window.innerHeight - 8) top = Math.max(8, r.top - d.offsetHeight - 6);
+  d.style.top = top + 'px';
+  d.style.left = Math.max(8, Math.min(r.left, window.innerWidth - d.offsetWidth - 8)) + 'px';
+  d._for = btn;
+  palEl = d;
+}
+function pickColor(btn, c) {
+  if (btn.dataset.pal === 'new') {
+    btn.dataset.c = c;
+    btn.style.background = c;
+    return;
+  }
+  const g = cur();
+  if (!g || !isTeacher()) return;
+  own(g);
+  const m = g.marks[+btn.dataset.pal];
+  if (!m) return;
+  m.c = c;
+  save();
+  render();
+}
+document.addEventListener('click', e => {
+  const t = e.target;
+  if (!t.closest) return;
+  const pc = t.closest('[data-pc]');
+  if (pc && palEl) { const b = palEl._for; closePal(); pickColor(b, pc.dataset.pc); return; }
+  const sw = t.closest('[data-pal]');
+  if (sw) {
+    if (!isTeacher()) return;
+    if (palEl && palEl._for === sw) { closePal(); return; }
+    openPal(sw);
+    return;
+  }
+  if (palEl && !t.closest('.pal')) closePal();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closePal(); });
+document.addEventListener('scroll', closePal, true);
+window.addEventListener('resize', closePal);
+
 document.addEventListener('scroll', e => {
   if (e.target.classList && e.target.classList.contains('ptr')) updArrows();
 }, true);
@@ -1017,6 +1215,7 @@ async function pull(first) {
       }
       render();
     }
+    if (initView && isTeacher()) { initView = false; if (autoOpenLast()) { save(); render(); } }
     setSync('Подключено к Firebase', 'ok');
   } catch(e) {
     console.error(e);
