@@ -126,6 +126,15 @@ td.pw{min-width:110px}
 .mkl{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .mki{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:4px 4px 4px 8px;background:var(--bg)}
 .mki input.mv{flex:none;width:50px;min-width:50px;padding:5px 4px;text-align:center;font-weight:700;border-radius:4px}
+.sh td{border-bottom:1px solid var(--line)}
+td.shl{position:sticky;left:0;z-index:3;text-align:left;font-weight:700;color:#1e3a8a;background:#e0e7ff;font-size:13px;padding:7px 8px}
+td.shr{background:#e0e7ff}
+.sbx{margin:0 0 12px}
+.mki select{flex:none;width:96px}
+#sbf{margin:0}
+#sbf select{flex:none;width:130px}
+.ss{flex:none;width:auto;padding:2px 4px;margin-left:6px;font-size:12px;font-weight:400;color:var(--mute)}
+.chk{background-color:#fff;background-image:linear-gradient(45deg,#cbd5e1 25%,transparent 25%,transparent 75%,#cbd5e1 75%),linear-gradient(45deg,#cbd5e1 25%,transparent 25%,transparent 75%,#cbd5e1 75%);background-size:10px 10px;background-position:0 0,5px 5px}
 .swb{flex:none;width:30px;height:30px;padding:0;border:2px solid var(--line);border-radius:6px;cursor:pointer}
 .pal{position:fixed;z-index:30;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
 .pal table{border-collapse:separate;border-spacing:4px;width:auto;min-width:0}
@@ -230,7 +239,7 @@ function normalize(d) {
     const og = d.groups.find(g => arr(g.marks).filter(m => m && m.v).length);
     if (og) d.marks = arr(og.marks).filter(m => m && m.v).map(m => ({v: m.v, c: m.c}));
   }
-  d.groups.forEach(g => { delete g.marks; });
+  d.groups.forEach(g => { delete g.marks; g.subs = arr(g.subs).filter(x => x && x.id); });
   d.groups.forEach(g => {
     g.students = arr(g.students).filter(Boolean);
     g.cols = Array.from(arr(g.cols), c => c || '');
@@ -393,6 +402,37 @@ function askStu(st) {
     (d.querySelector('[data-a]') || d).focus();
   });
 }
+/* ===== Подгруппы (по времени) ===== */
+/* Порядок времени: 01:00, 02:00 … 23:00, затем 00:00 (полночь идёт последней) */
+const subKey = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); if (!m) return 99999; const h = +m[1]; return (h === 0 ? 24 : h) * 60 + +m[2]; };
+function subList(g) { return (g.subs || []).slice().sort((a, b) => subKey(a.time) - subKey(b.time) || String(a.id).localeCompare(String(b.id))); }
+const subLabel = x => 'Время ' + (x.time || '—');
+function segs(g, list) {
+  const a = [...list].sort(cmpS), subs = subList(g);
+  if (!subs.length) return [{label: '', students: a}];
+  const out = subs.map(x => ({label: subLabel(x), students: a.filter(s => s.sub === x.id)}));
+  const rest = a.filter(s => !subs.some(x => x.id === s.sub));
+  if (rest.length) out.push({label: 'Без подгруппы', students: rest});
+  return out;
+}
+function segRows(g, list, nc, fn, keepEmpty) {
+  let i = 0;
+  const has = !!(g.subs && g.subs.length);
+  return segs(g, list).map(q => {
+    if (!has) return q.students.map(s => fn(s, i++)).join('');
+    if (!q.students.length && !keepEmpty) return '';
+    return `<tr class="sh"><td class="shl" colspan="2">${esc(q.label)}<span class="lt">${q.students.length}</span></td>${nc > 2 ? `<td class="shr" colspan="${nc - 2}"></td>` : ''}</tr>` + q.students.map(s => fn(s, i++)).join('');
+  }).join('');
+}
+const subSel = (g, s) => `<select class="ss" data-sb="${s.id}" aria-label="Подгруппа"><option value="">без подгруппы</option>` + subList(g).map(x => `<option value="${esc(x.id)}"${s.sub === x.id ? ' selected' : ''}>${esc(subLabel(x))}</option>`).join('') + '</select>';
+const SUB_TIMES = [...Array(23)].map((_, i) => String(i + 1).padStart(2, '0') + ':00').concat('00:00');
+const timeOpts = cur => (cur && !SUB_TIMES.includes(cur) ? [cur, ...SUB_TIMES] : SUB_TIMES).map(t => `<option value="${t}"${t === cur ? ' selected' : ''}>${t}</option>`).join('');
+function subEditor(g) {
+  const L = subList(g);
+  return `<div class="mk"><h2>Подгруппы</h2><div class="hint" style="padding:0 0 8px">Добавьте время, затем выберите подгруппу рядом с ФИО каждого ученика.</div>` +
+    (L.length ? `<div class="mkl">${L.map(x => `<div class="mki"><select data-sbt="${esc(x.id)}" aria-label="Время подгруппы">${timeOpts(x.time)}</select><button class="ghost" data-sbd="${esc(x.id)}" aria-label="Удалить подгруппу" title="Удалить подгруппу">✕</button></div>`).join('')}</div>` : '') +
+    `<form id="sbf"><select id="sbv" required aria-label="Время новой подгруппы"><option value="">Время…</option>${timeOpts('')}</select><button>Добавить подгруппу</button></form></div>`;
+}
 function cmpS(a, b) { return (!!a.left - !!b.left) || (!!b.head - !!a.head) || a.fio.localeCompare(b.fio, 'ru'); }
 const uid = () => Math.random().toString(36).slice(2, 9);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -412,14 +452,14 @@ function renameMark(old, nv) {
     });
   });
 }
-const hx = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#9ca3af';
-function darkText(c) { const n = parseInt(hx(c).slice(1), 16); return (((n >> 16) & 255) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 >= 150; }
+const hx = c => c === 'transparent' ? c : (/^#[0-9a-f]{6}$/i.test(c || '') ? c : '#9ca3af');
+function darkText(c) { if (hx(c) === 'transparent') return true; const n = parseInt(hx(c).slice(1), 16); return (((n >> 16) & 255) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 >= 150; }
 function mfind(v) { v = String(v || ''); return MG.find(m => m.v === v) || MG.find(m => m.v.toLowerCase() === v.toLowerCase()); }
-function mkCss(v) { const m = v ? mfind(v) : null; if (!m) return ''; const c = hx(m.c); return 'background:' + c + ';color:' + (darkText(c) ? '#1f2937' : '#ffffff') + ';border-color:' + c; }
-function dxMark(v) { const m = v ? mfind(v) : null; if (!m) return null; const c = hx(m.c); return [c.slice(1).toUpperCase(), darkText(c) ? '1F2937' : 'FFFFFF']; }
+function mkCss(v) { const m = v ? mfind(v) : null; if (!m) return ''; const c = hx(m.c); if (c === 'transparent') return 'background:transparent;border-color:var(--line)'; return 'background:' + c + ';color:' + (darkText(c) ? '#1f2937' : '#ffffff') + ';border-color:' + (c.toLowerCase() === '#ffffff' ? '#d1d5db' : c); }
+function dxMark(v) { const m = v ? mfind(v) : null; if (!m) return null; const c = hx(m.c); if (c === 'transparent') return null; return [c.slice(1).toUpperCase(), darkText(c) ? '1F2937' : 'FFFFFF']; }
 function markEditor(g) {
   const L = gm();
-  return `<div class="mk"><h2>Отметки</h2><div class="hint" style="padding:0 0 8px">Общие для всех групп. Нажмите на значение, чтобы изменить его, или на цвет, чтобы выбрать другой.</div><div class="mkl">${L.map((m, i) => `<div class="mki"><input type="text" class="mv" data-mv="${i}" value="${esc(m.v)}" maxlength="3" style="${mkCss(m.v)}" aria-label="Значение отметки" title="Изменить значение"><button type="button" class="swb" data-pal="${i}" data-c="${hx(m.c)}" style="background:${hx(m.c)}" aria-label="Цвет отметки ${esc(m.v)}" title="Выбрать цвет"></button><button class="ghost" data-md="${i}" aria-label="Удалить отметку ${esc(m.v)}" title="Удалить отметку">✕</button></div>`).join('')}</div><form id="mkf"><input type="text" id="mkv" placeholder="Новая отметка" maxlength="3" required><button type="button" class="swb" id="mkc" data-pal="new" data-c="#8b5cf6" style="background:#8b5cf6" aria-label="Цвет новой отметки" title="Цвет новой отметки"></button><button>Добавить</button></form></div>`;
+  return `<div class="mk"><h2>Отметки</h2><div class="hint" style="padding:0 0 8px">Общие для всех групп. Нажмите на значение, чтобы изменить его, или на цвет, чтобы выбрать другой.</div><div class="mkl">${L.map((m, i) => `<div class="mki"><input type="text" class="mv" data-mv="${i}" value="${esc(m.v)}" maxlength="3" style="${mkCss(m.v)}" aria-label="Значение отметки" title="Изменить значение"><button type="button" class="swb${hx(m.c) === 'transparent' ? ' chk' : ''}" data-pal="${i}" data-c="${hx(m.c)}" style="${hx(m.c) === 'transparent' ? '' : 'background:' + hx(m.c)}" aria-label="Цвет отметки ${esc(m.v)}" title="Выбрать цвет"></button><button class="ghost" data-md="${i}" aria-label="Удалить отметку ${esc(m.v)}" title="Удалить отметку">✕</button></div>`).join('')}</div><form id="mkf"><input type="text" id="mkv" placeholder="Новая отметка" maxlength="3" required><button type="button" class="swb" id="mkc" data-pal="new" data-c="#8b5cf6" style="background:#8b5cf6" aria-label="Цвет новой отметки" title="Цвет новой отметки"></button><button>Добавить</button></form></div>`;
 }
 
 function gsel(s, j) {
@@ -487,7 +527,7 @@ function slider(g, readonly) {
   const a = g.periods || [];
   const sv = readonly ? stuView(g) : null;
   const act = sv ? sv.id : g.active;
-  return `<div class="sw"><h2>Сохранённые периоды</h2><div class="sr"><button class="ar" id="aL" data-sa="p" aria-label="Назад">◀</button><div class="ptr">${a.length ? a.map(p => `<button class="chip${p.id === act ? ' on' : ''}" data-pl="${p.id}"><span data-pl="${p.id}">${esc(p.title)}</span>${readonly ? '' : `<span class="x" data-pd="${p.id}" title="Удалить период">✕</span>`}</button>`).join('') : '<span class="hint">Сохранённые периоды появятся здесь</span>'}</div><button class="ar" id="aR" data-sa="n" aria-label="Вперёд">▶</button></div>${readonly ? '' : `<div class="bar" style="margin:12px 0 0"><button data-np="1">Новый период</button><button data-ex="1"${a.length ? '' : ' disabled'}>Выгрузить в Word (.docx)</button></div>`}</div>`;
+  return `<div class="sw"><h2>Сохранённые периоды</h2><div class="sr"><button class="ar" id="aL" data-sa="p" aria-label="Назад">◀</button><div class="ptr">${a.length ? a.map(p => `<button class="chip${p.id === act ? ' on' : ''}" data-pl="${p.id}"><span data-pl="${p.id}">${esc(p.title)}</span>${readonly ? '' : `<span class="x" data-pd="${p.id}" title="Удалить период">✕</span>`}</button>`).join('') : '<span class="hint">Сохранённые периоды появятся здесь</span>'}</div><button class="ar" id="aR" data-sa="n" aria-label="Вперёд">▶</button></div>${readonly ? '' : `<div class="bar" style="margin:12px 0 0"><button data-np="1">Новый период</button><button data-ex="1"${a.length ? '' : ' disabled'}>Выгрузить (Word / Excel)</button></div>`}</div>`;
 }
 
 function updArrows() {
@@ -516,14 +556,16 @@ function dxCell(w, text, o) {
 function periodData(g, p, selfId) {
   const live = g.active === p.id;
   const titles = live ? g.cols : (p.colTitles || []);
-  let studs = [...g.students].sort(cmpS);
+  let studs = [];
+  const lab = {}, hasSubs = !!(g.subs && g.subs.length);
+  segs(g, g.students).forEach(q => q.students.forEach(s => { studs.push(s); lab[s.id] = hasSubs ? q.label : ''; }));
   if (selfId) studs = studs.filter(s => s.id === selfId);
   const get = (s, j) => String((live ? s.marks[j] : (p.statuses && p.statuses[s.id] || [])[j]) || '').trim();
   const idx = [];
   titles.forEach((t, j) => { if ((t || '').trim() || studs.some(s => get(s, j))) idx.push(j); });
   return {
     titles: idx.map(j => (titles[j] || '').trim()),
-    rows: studs.map(s => ({fio: s.fio, left: !!s.left, head: !!s.head, marks: idx.map(j => get(s, j))}))
+    rows: studs.map(s => ({fio: s.fio, sub: lab[s.id], left: !!s.left, head: !!s.head, marks: idx.map(j => get(s, j))}))
   };
 }
 
@@ -538,6 +580,7 @@ function dxTable(d) {
   const H = {fill: 'F3F4F6', b: true, sz: 16};
   x += '<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>' + dxCell(560, '№', H) + dxCell(f, 'ФИО', {...H, jc: 'left'}) + d.titles.map(t => dxCell(gw, t, H)).join('') + '</w:tr>';
   d.rows.forEach((r, i) => {
+    if (r.sub && r.sub !== (d.rows[i - 1] ? d.rows[i - 1].sub : null)) x += '<w:tr><w:trPr><w:cantSplit/></w:trPr>' + dxCell(total, r.sub, {span: n + 2, fill: 'E0E7FF', b: true, jc: 'left', color: '1E3A8A'}) + '</w:tr>';
     x += '<w:tr><w:trPr><w:cantSplit/></w:trPr>' + dxCell(560, String(i + 1), {color: '6B7280', sz: 18, fill: r.head ? 'DCFCE7' : null}) +
       dxCell(f, r.fio + (r.left ? ' (выбыл)' : '') + (r.head ? ' (староста)' : ''), {jc: 'left', b: true, color: r.left ? '6B7280' : null, fill: r.head ? 'DCFCE7' : null}) +
       r.marks.map(m => { const c = dxMark(m); return dxCell(gw, m, c ? {fill: c[0], color: c[1], b: true} : {}); }).join('') + '</w:tr>';
@@ -566,6 +609,7 @@ function dxCombined(periods, ds) {
     act.map(a => a.d.titles.map(t => dxCell(gw, t, H)).join('')).join('') + dxCell(av, '', {...H, vm: 'cont'}) + '</w:tr>';
   const rows = ds.length ? ds[0].rows : [];
   rows.forEach((r0, i) => {
+    if (r0.sub && r0.sub !== (rows[i - 1] ? rows[i - 1].sub : null)) x += '<w:tr><w:trPr><w:cantSplit/></w:trPr>' + dxCell(total, r0.sub, {span: n + 3, fill: 'E0E7FF', b: true, jc: 'left', color: '1E3A8A'}) + '</w:tr>';
     const marks = act.reduce((a, q) => a.concat(q.d.rows[i].marks), []);
     const nums = marks.filter(m => /^\d+([.,]\d+)?$/.test(m)).map(m => parseFloat(m.replace(',', '.')));
     const avg = nums.length ? (nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(1).replace('.', ',') : '';
@@ -606,6 +650,130 @@ async function buildDocx(g, periods, selfId, mode) {
   return z.generateAsync({type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE'});
 }
 
+/* ===== XLSX ===== */
+const xcol = i => { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+
+function xlsxStyles() {
+  const fonts = ['<font><sz val="11"/><name val="Calibri"/></font>'];
+  const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'];
+  const xfs = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'];
+  const cache = {};
+  const idx = (arr, x) => { let i = arr.indexOf(x); if (i < 0) { arr.push(x); i = arr.length - 1; } return i; };
+  return {
+    get(o) {
+      const key = JSON.stringify(o);
+      if (cache[key] !== undefined) return cache[key];
+      const font = idx(fonts, `<font>${o.b ? '<b/>' : ''}<sz val="11"/>${o.color ? `<color rgb="FF${o.color}"/>` : ''}<name val="Calibri"/></font>`);
+      const fill = o.fill ? idx(fills, `<fill><patternFill patternType="solid"><fgColor rgb="FF${o.fill}"/><bgColor indexed="64"/></patternFill></fill>`) : 0;
+      xfs.push(`<xf numFmtId="${o.nf || 0}" fontId="${font}" fillId="${fill}" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${o.al || 'center'}" vertical="center"${o.wrap ? ' wrapText="1"' : ''}/></xf>`);
+      return cache[key] = xfs.length - 1;
+    },
+    xml() {
+      const bd = k => `<${k} style="thin"><color rgb="FFBFBFBF"/></${k}>`;
+      return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+        '<numFmts count="1"><numFmt numFmtId="164" formatCode="0.0"/></numFmts>' +
+        `<fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills>` +
+        `<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${bd('left')}${bd('right')}${bd('top')}${bd('bottom')}<diagonal/></border></borders>` +
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+        `<cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+    }
+  };
+}
+
+function xCellXml(r, c, o) {
+  const ref = xcol(c) + (r + 1), s = o.s ? ` s="${o.s}"` : '';
+  if (o.f !== undefined) {
+    const num = typeof o.v === 'number';
+    return `<c r="${ref}"${s}${num ? '' : ' t="str"'}><f>${xe(o.f)}</f><v>${num ? o.v : xe(o.v || '')}</v></c>`;
+  }
+  if (typeof o.v === 'number') return `<c r="${ref}"${s}><v>${o.v}</v></c>`;
+  if (o.v === undefined || o.v === null || o.v === '') return `<c r="${ref}"${s}/>`;
+  return `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${xe(o.v)}</t></is></c>`;
+}
+
+function xSheetXml(rows, widths, merges, fc, fr) {
+  const pane = `<pane xSplit="${fc}" ySplit="${fr}" topLeftCell="${xcol(fc)}${fr + 1}" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight"/>`;
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    `<sheetViews><sheetView workbookViewId="0">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>` +
+    '<cols>' + widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('') + '</cols>' +
+    '<sheetData>' + rows.map((row, i) => `<row r="${i + 1}">` + row.map((o, c) => xCellXml(i, c, o)).join('') + '</row>').join('') + '</sheetData>' +
+    (merges.length ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : '') +
+    '<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup orientation="landscape"/></worksheet>';
+}
+
+async function buildXlsx(g, periods, mode) {
+  const ST = xlsxStyles();
+  const H = ST.get({b: 1, fill: 'F3F4F6', wrap: 1}), Hl = ST.get({b: 1, fill: 'F3F4F6', al: 'left', wrap: 1});
+  const numRe = /^\d+([.,]\d+)?$/;
+  const markCell = m => {
+    const c = dxMark(m);
+    return {v: numRe.test(m) ? parseFloat(m.replace(',', '.')) : m, s: ST.get(c ? {fill: c[0], color: c[1], b: 1} : {})};
+  };
+  const nCell = (i, r) => ({v: i + 1, s: ST.get({color: '6B7280', fill: r.head ? 'DCFCE7' : undefined})});
+  const fCell = r => ({v: r.fio + (r.left ? ' (выбыл)' : '') + (r.head ? ' (староста)' : ''), s: ST.get(r.head ? {b: 1, fill: 'DCFCE7', al: 'left'} : {b: !r.left, color: r.left ? '6B7280' : undefined, al: 'left'})});
+  const subRow = (label, nc) => { const st = ST.get({b: 1, fill: 'E0E7FF', al: 'left', color: '1E3A8A'}); return [{v: label, s: st}, ...Array(nc - 1).fill(0).map(() => ({s: st}))]; };
+  const fioW = rows => Math.max(12, Math.min(40, rows.reduce((a, r) => Math.max(a, r.fio.length + 12), 0)));
+  const sheets = [];
+  if (mode === 'all') {
+    const ds = periods.map(p => periodData(g, p, null));
+    const act = ds.map((d, k) => ({p: periods[k], d})).filter(x => x.d.titles.length);
+    const rows0 = ds.length ? ds[0].rows : [];
+    const n = act.reduce((a, x) => a + x.d.titles.length, 0);
+    const r1 = [{v: '№', s: H}, {v: 'ФИО', s: Hl}], r2 = [{s: H}, {s: Hl}], merges = ['A1:A2', 'B1:B2'];
+    let c = 2;
+    act.forEach(a => {
+      const k = a.d.titles.length;
+      r1.push({v: a.p.title, s: H});
+      for (let i = 1; i < k; i++) r1.push({s: H});
+      a.d.titles.forEach(t => r2.push({v: t, s: H}));
+      if (k > 1) merges.push(`${xcol(c)}1:${xcol(c + k - 1)}1`);
+      c += k;
+    });
+    r1.push({v: 'Средний балл', s: H}); r2.push({s: H});
+    merges.push(`${xcol(c)}1:${xcol(c)}2`);
+    const rows = [r1, r2];
+    rows0.forEach((r0, i) => {
+      const marks = act.reduce((a, q) => a.concat(q.d.rows[i].marks), []);
+      const nums = marks.filter(m => numRe.test(m)).map(m => parseFloat(m.replace(',', '.')));
+      const avg = nums.length ? Math.round(nums.reduce((a, b) => a + b, 0) / nums.length * 10) / 10 : '';
+      if (r0.sub && r0.sub !== (rows0[i - 1] ? rows0[i - 1].sub : null)) { rows.push(subRow(r0.sub, 3 + n)); merges.push(`A${rows.length}:${xcol(2 + n)}${rows.length}`); }
+      const rn = rows.length + 1;
+      const ac = {v: avg, s: ST.get({b: 1, nf: 164})};
+      if (n) ac.f = `IFERROR(ROUND(AVERAGE(C${rn}:${xcol(1 + n)}${rn}),1),"")`;
+      rows.push([nCell(i, r0), fCell(r0), ...marks.map(markCell), ac]);
+    });
+    sheets.push({name: 'Все периоды', xml: xSheetXml(rows, [5, fioW(rows0), ...Array(n).fill(7), 14], merges, 2, 2)});
+  } else {
+    periods.forEach(p => {
+      const d = periodData(g, p, null);
+      const rows = [[{v: '№', s: H}, {v: 'ФИО', s: Hl}, ...d.titles.map(t => ({v: t, s: H}))]];
+      const mg = [];
+      d.rows.forEach((r, i) => {
+        if (r.sub && r.sub !== (d.rows[i - 1] ? d.rows[i - 1].sub : null)) { rows.push(subRow(r.sub, 2 + d.titles.length)); mg.push(`A${rows.length}:${xcol(1 + d.titles.length)}${rows.length}`); }
+        rows.push([nCell(i, r), fCell(r), ...r.marks.map(markCell)]);
+      });
+      sheets.push({name: p.title, xml: xSheetXml(rows, [5, fioW(d.rows), ...Array(d.titles.length).fill(7)], mg, 2, 1)});
+    });
+  }
+  const used = new Set();
+  sheets.forEach(s => {
+    let nm = String(s.name).replace(/[\[\]:*?\/\\]/g, ' ').trim().slice(0, 31) || 'Период', b = nm, k = 2;
+    while (used.has(nm.toLowerCase())) { const suf = ' (' + k++ + ')'; nm = b.slice(0, 31 - suf.length) + suf; }
+    used.add(nm.toLowerCase());
+    s.name = nm;
+  });
+  const NS = 'http://schemas.openxmlformats.org/', R = NS + 'officeDocument/2006/relationships';
+  const z = new JSZip();
+  z.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+    sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '</Types>');
+  z.file('_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS}package/2006/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  z.file('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="${NS}spreadsheetml/2006/main" xmlns:r="${R}"><sheets>${sheets.map((s, i) => `<sheet name="${xe(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`);
+  z.file('xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS}package/2006/relationships">${sheets.map((s, i) => `<Relationship Id="rId${i + 1}" Type="${R}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="${R}/styles" Target="styles.xml"/></Relationships>`);
+  sheets.forEach((s, i) => z.file(`xl/worksheets/sheet${i + 1}.xml`, s.xml));
+  z.file('xl/styles.xml', ST.xml());
+  return z.generateAsync({type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', compression: 'DEFLATE'});
+}
+
 function saveBlob(blob, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -620,10 +788,10 @@ function openExport() {
   const g0 = cur();
   const ps = g0 ? (g0.periods || []) : [];
   if (!ps.length) { toast('Нет сохранённых периодов', 'warn'); return; }
-  if (typeof JSZip === 'undefined') { toast('Не загрузилась библиотека для .docx — проверьте интернет', 'warn'); return; }
+  if (typeof JSZip === 'undefined') { toast('Не загрузилась библиотека для выгрузки — проверьте интернет', 'warn'); return; }
   const d = document.createElement('div');
   d.className = 'ov';
-  d.innerHTML = `<div class="dl" role="dialog" aria-modal="true" aria-labelledby="exT" style="max-width:420px"><h3 id="exT">Выгрузка в Word (.docx)</h3><label class="ck"><input type="radio" name="exm" value="sep" checked><span>Отдельная таблица на каждый период</span></label><label class="ck"><input type="radio" name="exm" value="all"><span>Общая таблица: все периоды рядом + средний балл</span></label><hr style="border:0;border-top:1px solid var(--line);margin:8px 0"><label class="ck"><input type="checkbox" id="exAll" checked><b>Все периоды</b></label><div class="exl">${ps.map(p => `<label class="ck"><input type="checkbox" data-xp="${p.id}" checked><span>${esc(p.title)}</span></label>`).join('')}</div><div class="bt"><button class="no">Отмена</button><button class="yes">Скачать</button></div></div>`;
+  d.innerHTML = `<div class="dl" role="dialog" aria-modal="true" aria-labelledby="exT" style="max-width:420px"><h3 id="exT">Выгрузка</h3><div class="hint" style="padding:0 0 4px">Формат файла</div><label class="ck"><input type="radio" name="exf" value="docx" checked><span>Word (.docx)</span></label><label class="ck"><input type="radio" name="exf" value="xlsx"><span>Excel (.xlsx)</span></label><hr style="border:0;border-top:1px solid var(--line);margin:8px 0"><div class="hint" style="padding:0 0 4px">Вид таблицы</div><label class="ck"><input type="radio" name="exm" value="sep" checked><span>Отдельная таблица на каждый период</span></label><label class="ck"><input type="radio" name="exm" value="all"><span>Общая таблица: все периоды рядом + средний балл</span></label><hr style="border:0;border-top:1px solid var(--line);margin:8px 0"><label class="ck"><input type="checkbox" id="exAll" checked><b>Все периоды</b></label><div class="exl">${ps.map(p => `<label class="ck"><input type="checkbox" data-xp="${p.id}" checked><span>${esc(p.title)}</span></label>`).join('')}</div><div class="bt"><button class="no">Отмена</button><button class="yes">Скачать</button></div></div>`;
   const kd = e => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
   const close = () => { document.removeEventListener('keydown', kd, true); d.remove(); };
   document.addEventListener('keydown', kd, true);
@@ -647,14 +815,15 @@ function openExport() {
     yes.disabled = true;
     try {
       const mode = d.querySelector('[name=exm]:checked').value;
-      const blob = await buildDocx(g, sel, null, mode);
+      const fmt = d.querySelector('[name=exf]:checked').value;
+      const blob = fmt === 'xlsx' ? await buildXlsx(g, sel, mode) : await buildDocx(g, sel, null, mode);
       const day = new Date().toISOString().slice(0, 10);
-      saveBlob(blob, ('Журнал_' + (g.name || 'группа') + (mode === 'all' ? '_общая' : '') + '_' + day + '.docx').replace(/[\\/:*?"<>|\s]+/g, '_'));
+      saveBlob(blob, ('Журнал_' + (g.name || 'группа') + (mode === 'all' ? '_общая' : '') + '_' + day + '.' + fmt).replace(/[\\/:*?"<>|\s]+/g, '_'));
       close();
-      toast('Файл .docx сформирован', 'success');
+      toast('Файл .' + fmt + ' сформирован', 'success');
     } catch (e) {
       console.error(e);
-      toast('Не удалось сформировать .docx', 'warn');
+      toast('Не удалось сформировать файл', 'warn');
       yes.disabled = false;
     }
   };
@@ -722,10 +891,10 @@ function render() {
             <tr><th class="n">№</th><th class="fio">ФИО</th>
               ${vCols.map(c => `<th style="font-size:12px;min-width:46px">${esc(c) || '—'}</th>`).join('')}
             </tr></thead><tbody>` +
-          st.map((s,i) => { const hid = !!s.hide && s.id !== studentSelfId; return `<tr class="${s.left ? 'lf' : ''}${s.head ? ' hd' : ''}"><td class="n">${i+1}</td>
+          segRows(g, st, 2 + vCols.length, (s,i) => { const hid = !!s.hide && s.id !== studentSelfId; return `<tr class="${s.left ? 'lf' : ''}${s.head ? ' hd' : ''}"><td class="n">${i+1}</td>
             <td class="fio">${esc(s.fio)}${stTags(s)}${hid ? '<span class="lt">оценки скрыты</span>' : ''}</td>
             ${vCols.map((c,j) => `<td>${hid ? '' : markCell(vMarks(s)[j])}</td>`).join('')}
-          </tr>`; }).join('') +
+          </tr>`; }, false) +
           '</tbody></table></div>'
         : '<div class="empty">В группе пока нет учеников.</div>');
     pb.innerHTML = slider(g, true);
@@ -735,9 +904,9 @@ function render() {
     <form id="sf"><input id="sl" placeholder="Фамилия Имя Отчество" required maxlength="100"><button>Добавить</button></form>` +
     (st.length
       ? `<div class="tw"><table><thead><tr><th class="percell" colspan="2"><div class="pr"><input class="per" data-per="1" value="${esc(g.period || '')}" placeholder="Период" aria-label="Период"><button data-sv="1">Сохранить</button></div></th><th colspan="${g.cols.length}"></th><th colspan="3"></th></tr><tr><th class="n">№</th><th class="fio">ФИО</th>${g.cols.map((c,i) => `<th><input class="hc" data-hc="${i}" value="${esc(c)}" placeholder="Дата" aria-label="Название столбца"><br><button class="ghost" data-dc="${i}" aria-label="Удалить столбец">✕</button></th>`).join('')}<th><button data-ac="1" aria-label="Добавить столбец" title="Добавить столбец">+</button></th><th class="pwh">Пароль</th><th></th></tr></thead><tbody>` +
-        st.map((s,i) => `<tr class="${s.left ? 'lf' : ''}${s.head ? ' hd' : ''}"><td class="n">${i+1}</td><td class="fio"><span class="fe" contenteditable="plaintext-only" spellcheck="false" data-fe="${s.id}">${esc(s.fio)}</span>${stTags(s)}${s.hide ? '<span class="lt">оценки скрыты</span>' : ''}</td>${g.cols.map((c,j) => `<td>${gsel(s,j)}</td>`).join('')}<td></td><td class="pw"><span class="sp" contenteditable="plaintext-only" spellcheck="false" data-sp="${s.id}">${esc(s.pass || '')}</span></td><td><button class="ghost" data-ds="${s.id}" aria-label="Действия с учеником" title="Староста, скрыть оценки, выбыл, удалить">🔑</button></td></tr>`).join('') + '</tbody></table></div>'
+        segRows(g, st, 5 + g.cols.length, (s,i) => `<tr class="${s.left ? 'lf' : ''}${s.head ? ' hd' : ''}"><td class="n">${i+1}</td><td class="fio"><span class="fe" contenteditable="plaintext-only" spellcheck="false" data-fe="${s.id}">${esc(s.fio)}</span>${stTags(s)}${s.hide ? '<span class="lt">оценки скрыты</span>' : ''}${g.subs && g.subs.length ? subSel(g, s) : ''}</td>${g.cols.map((c,j) => `<td>${gsel(s,j)}</td>`).join('')}<td></td><td class="pw"><span class="sp" contenteditable="plaintext-only" spellcheck="false" data-sp="${s.id}">${esc(s.pass || '')}</span></td><td><button class="ghost" data-ds="${s.id}" aria-label="Действия с учеником" title="Староста, скрыть оценки, выбыл, удалить">🔑</button></td></tr>`, true) + '</tbody></table></div>'
       : '<div class="empty">В группе пока нет учеников.</div>');
-    pb.innerHTML = markEditor(g) + slider(g, false);
+    pb.innerHTML = markEditor(g) + subEditor(g) + slider(g, false);
   }
   updArrows();
 }
@@ -1050,6 +1219,16 @@ document.addEventListener('click', async e => {
     toast('Таблица очищена для нового периода', 'info');
     return;
   }
+  if (t.dataset.sbd) {
+    const x = (g.subs || []).find(q => q.id === t.dataset.sbd);
+    if (!x) return;
+    if (!await ask('Удалить подгруппу «' + subLabel(x) + '»? Ученики останутся в списке без подгруппы.')) return;
+    g.subs = g.subs.filter(q => q.id !== x.id);
+    g.students.forEach(s => { if (s.sub === x.id) delete s.sub; });
+    save();
+    render();
+    return;
+  }
   if (t.dataset.ac) { g.cols.push(''); save(); render(); return; }
   if (t.dataset.dc !== undefined) {
     const k = +t.dataset.dc;
@@ -1092,6 +1271,44 @@ document.addEventListener('input', e => {
     t.className = 'c';
     t.style.cssText = mkCss(t.value.trim());
     save();
+  }
+});
+
+document.addEventListener('submit', e => {
+  if (e.target.id !== 'sbf' || !isTeacher()) return;
+  e.preventDefault();
+  const g = cur();
+  if (!g) return;
+  const tm = document.getElementById('sbv').value;
+  if (!tm) return;
+  if ((g.subs || []).some(x => x.time === tm)) { toast('Такая подгруппа уже есть', 'warn'); return; }
+  g.subs = g.subs || [];
+  g.subs.push({id: uid(), time: tm});
+  save();
+  render();
+});
+
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (!isTeacher() || !t.dataset) return;
+  const g = cur();
+  if (!g) return;
+  if (t.dataset.sb !== undefined) {
+    const s = g.students.find(x => x.id === t.dataset.sb);
+    if (!s) return;
+    if (t.value) s.sub = t.value; else delete s.sub;
+    save();
+    render();
+    return;
+  }
+  if (t.dataset.sbt !== undefined) {
+    const x = (g.subs || []).find(q => q.id === t.dataset.sbt);
+    if (!x) return;
+    if (!t.value) { t.value = x.time || ''; return; }
+    if (g.subs.some(q => q !== x && q.time === t.value)) { toast('Такая подгруппа уже есть', 'warn'); t.value = x.time || ''; return; }
+    x.time = t.value;
+    save();
+    render();
   }
 });
 
@@ -1172,8 +1389,10 @@ const PAL = [
   ['#dc2626','#ef4444','#f97316','#fb923c','#facc15','#eab308','#84cc16','#16a34a'],
   ['#22c55e','#14b8a6','#06b6d4','#38bdf8','#2563eb','#3b82f6','#6366f1','#8b5cf6'],
   ['#a855f7','#d946ef','#ec4899','#f43f5e','#92400e','#78716c','#6b7280','#374151'],
-  ['#fecaca','#fed7aa','#fef08a','#bbf7d0','#a7f3d0','#bae6fd','#c7d2fe','#e9d5ff']
+  ['#fecaca','#fed7aa','#fef08a','#bbf7d0','#a7f3d0','#bae6fd','#c7d2fe','#e9d5ff'],
+  ['#ffffff','transparent']
 ];
+const PALN = {'#ffffff': 'Белый', 'transparent': 'Прозрачный'};
 let palEl = null;
 function closePal() { if (palEl) { palEl.remove(); palEl = null; } }
 function openPal(btn) {
@@ -1183,7 +1402,7 @@ function openPal(btn) {
   d.className = 'pal';
   d.setAttribute('role', 'dialog');
   d.setAttribute('aria-label', 'Выбор цвета');
-  d.innerHTML = '<table><tbody>' + PAL.map(r => '<tr>' + r.map(c => `<td><button type="button" class="pc${c === cc ? ' on' : ''}" data-pc="${c}" style="background:${c}" aria-label="${c}" title="${c}"></button></td>`).join('') + '</tr>').join('') + '</tbody></table>';
+  d.innerHTML = '<table><tbody>' + PAL.map(r => '<tr>' + r.map(c => `<td><button type="button" class="pc${c === cc ? ' on' : ''}${c === 'transparent' ? ' chk' : ''}" data-pc="${c}" style="${c === 'transparent' ? '' : 'background:' + c}" aria-label="${PALN[c] || c}" title="${PALN[c] || c}"></button></td>`).join('') + '</tr>').join('') + '</tbody></table>';
   document.body.appendChild(d);
   const r = btn.getBoundingClientRect();
   let top = r.bottom + 6;
@@ -1196,7 +1415,8 @@ function openPal(btn) {
 function pickColor(btn, c) {
   if (btn.dataset.pal === 'new') {
     btn.dataset.c = c;
-    btn.style.background = c;
+    btn.classList.toggle('chk', c === 'transparent');
+    btn.style.background = c === 'transparent' ? '' : c;
     return;
   }
   const g = cur();
